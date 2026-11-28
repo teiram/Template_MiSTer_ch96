@@ -669,32 +669,47 @@ end
 
 // 50 MHz / 50 = 1 MHz tick. Supported periods are whole microseconds for
 // 10..100 Hz in 10 Hz steps; 30/60/70/90 Hz are integer-rounded.
+// The frequency/duty decode and duty-count multiply are pipelined so the
+// configuration path does not become a wide combinational path into pwm_reg.
 reg pwm_reg = 1'b0;
 reg [5:0] pwm_tick_div = 6'd0;
 reg [16:0] pwm_count = 17'd0;
 
-reg [16:0] pwm_period;
-reg [19:0] pwm_duty_mul;
-reg [16:0] pwm_duty_count;
+reg [16:0] pwm_period = 17'd20000;
+reg [16:0] pwm_tenth  = 17'd2000;
+reg [3:0]  pwm_duty_steps = 4'd5;
+reg [16:0] pwm_duty_count = 17'd10000;
 
-always @(*) begin
+always @(posedge FPGA_CLK2_50) begin
 	case(fan_freq)
-		8'd10:  pwm_period = 17'd100000;
-		8'd20:  pwm_period = 17'd50000;
-		8'd30:  pwm_period = 17'd33333;
-		8'd40:  pwm_period = 17'd25000;
-		8'd50:  pwm_period = 17'd20000;
-		8'd60:  pwm_period = 17'd16667;
-		8'd70:  pwm_period = 17'd14286;
-		8'd80:  pwm_period = 17'd12500;
-		8'd90:  pwm_period = 17'd11111;
-		8'd100: pwm_period = 17'd10000;
-		default: pwm_period = 17'd20000;
+		8'd10:  begin pwm_period <= 17'd100000; pwm_tenth <= 17'd10000; end
+		8'd20:  begin pwm_period <= 17'd50000;  pwm_tenth <= 17'd5000;  end
+		8'd30:  begin pwm_period <= 17'd33333;  pwm_tenth <= 17'd3333;  end
+		8'd40:  begin pwm_period <= 17'd25000;  pwm_tenth <= 17'd2500;  end
+		8'd50:  begin pwm_period <= 17'd20000;  pwm_tenth <= 17'd2000;  end
+		8'd60:  begin pwm_period <= 17'd16667;  pwm_tenth <= 17'd1666;  end
+		8'd70:  begin pwm_period <= 17'd14286;  pwm_tenth <= 17'd1428;  end
+		8'd80:  begin pwm_period <= 17'd12500;  pwm_tenth <= 17'd1250;  end
+		8'd90:  begin pwm_period <= 17'd11111;  pwm_tenth <= 17'd1111;  end
+		8'd100: begin pwm_period <= 17'd10000;  pwm_tenth <= 17'd1000;  end
+		default: begin pwm_period <= 17'd20000;  pwm_tenth <= 17'd2000;  end
 	endcase
 
-	// fan_duty is configured in 10% steps (10..90).
-	pwm_duty_mul   = pwm_period * (fan_duty / 8'd10);
-	pwm_duty_count = pwm_duty_mul / 10'd10;
+	// fan_duty is configured in 10% steps (10..90); avoid a runtime divider.
+	case(fan_duty)
+		8'd10:  pwm_duty_steps <= 4'd1;
+		8'd20:  pwm_duty_steps <= 4'd2;
+		8'd30:  pwm_duty_steps <= 4'd3;
+		8'd40:  pwm_duty_steps <= 4'd4;
+		8'd50:  pwm_duty_steps <= 4'd5;
+		8'd60:  pwm_duty_steps <= 4'd6;
+		8'd70:  pwm_duty_steps <= 4'd7;
+		8'd80:  pwm_duty_steps <= 4'd8;
+		8'd90:  pwm_duty_steps <= 4'd9;
+		default: pwm_duty_steps <= 4'd5;
+	endcase
+
+	pwm_duty_count <= pwm_tenth * pwm_duty_steps;
 end
 
 wire pwm_tick = (pwm_tick_div == 6'd49);
