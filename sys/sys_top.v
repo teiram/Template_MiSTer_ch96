@@ -280,6 +280,57 @@ always @(posedge clk_sys) begin
 	end
 end
 
+// HPS fan PWM control: UIO_SET_FANPWM (0x47) is followed by one 16-bit word:
+// [15:8] = frequency in Hz, [7:0] = duty percent. hps_io.sv ignores the
+// unknown command, so this decoder can live entirely in sys_top.
+localparam [15:0] UIO_SET_FANPWM = 16'h0047;
+
+reg [7:0] fan_freq_sys = 8'd50;
+reg [7:0] fan_duty_sys = 8'd50;
+reg [3:0] uio_word_cnt = 4'd0;
+reg       fan_pwm_cmd  = 1'b0;
+
+always @(posedge clk_sys) begin
+	if(~io_uio) begin
+		uio_word_cnt <= 4'd0;
+		fan_pwm_cmd  <= 1'b0;
+	end
+	else if(io_strobe) begin
+		if(uio_word_cnt == 4'd0) begin
+			fan_pwm_cmd  <= (io_din == UIO_SET_FANPWM);
+			uio_word_cnt <= 4'd1;
+		end
+		else begin
+			if((uio_word_cnt == 4'd1) && fan_pwm_cmd) begin
+				fan_freq_sys <= io_din[15:8];
+				fan_duty_sys <= io_din[7:0];
+			end
+			fan_pwm_cmd <= 1'b0;
+			if(~&uio_word_cnt) uio_word_cnt <= uio_word_cnt + 1'd1;
+		end
+	end
+end
+
+wire [7:0] fan_freq_req = (fan_freq_sys < 8'd10)  ? 8'd10  :
+                          (fan_freq_sys > 8'd100) ? 8'd100 : fan_freq_sys;
+wire [7:0] fan_duty_req = (fan_duty_sys < 8'd10)  ? 8'd10  :
+                          (fan_duty_sys > 8'd90)  ? 8'd90  : fan_duty_sys;
+
+reg [7:0] fan_freq_sync1 = 8'd50;
+reg [7:0] fan_freq_sync2 = 8'd50;
+reg [7:0] fan_duty_sync1 = 8'd50;
+reg [7:0] fan_duty_sync2 = 8'd50;
+
+always @(posedge FPGA_CLK2_50) begin
+	fan_freq_sync1 <= fan_freq_req;
+	fan_freq_sync2 <= fan_freq_sync1;
+	fan_duty_sync1 <= fan_duty_req;
+	fan_duty_sync2 <= fan_duty_sync1;
+end
+
+wire [7:0] fan_freq = fan_freq_sync2;
+wire [7:0] fan_duty = fan_duty_sync2;
+
 reg [31:0] gp_outr;
 always @(posedge clk_sys) begin
 	reg [31:0] gp_outd;
@@ -616,14 +667,48 @@ end
 
 ///////////////////////////  FAN PWM  ///////////////////////////////////
 
+// 50 MHz / 50 = 1 MHz tick. Supported periods are whole microseconds for
+// 10..100 Hz in 10 Hz steps; 30/60/70/90 Hz are integer-rounded.
 reg pwm_reg = 1'b0;
-localparam [19:0] PWM_DUTY_CYCLE = 20'd524288;
+reg [5:0] pwm_tick_div = 6'd0;
+reg [16:0] pwm_count = 17'd0;
+
+reg [16:0] pwm_period;
+reg [19:0] pwm_duty_mul;
+reg [16:0] pwm_duty_count;
+
+always @(*) begin
+	case(fan_freq)
+		8'd10:  pwm_period = 17'd100000;
+		8'd20:  pwm_period = 17'd50000;
+		8'd30:  pwm_period = 17'd33333;
+		8'd40:  pwm_period = 17'd25000;
+		8'd50:  pwm_period = 17'd20000;
+		8'd60:  pwm_period = 17'd16667;
+		8'd70:  pwm_period = 17'd14286;
+		8'd80:  pwm_period = 17'd12500;
+		8'd90:  pwm_period = 17'd11111;
+		8'd100: pwm_period = 17'd10000;
+		default: pwm_period = 17'd20000;
+	endcase
+
+	// fan_duty is configured in 10% steps (10..90).
+	pwm_duty_mul   = pwm_period * (fan_duty / 8'd10);
+	pwm_duty_count = pwm_duty_mul / 10'd10;
+end
+
+wire pwm_tick = (pwm_tick_div == 6'd49);
+
 always @(posedge FPGA_CLK2_50) begin
-    reg [19:0] counter;
-    counter <= counter + 1'b1;
-    
-    if (counter > PWM_DUTY_CYCLE) pwm_reg <= 1'b1;
-    else pwm_reg <= 1'b0;
+	if(pwm_tick) begin
+		pwm_tick_div <= 6'd0;
+		if(pwm_count >= pwm_period) pwm_count <= 17'd0;
+		else pwm_count <= pwm_count + 1'd1;
+		pwm_reg <= (pwm_count < pwm_duty_count);
+	end
+	else begin
+		pwm_tick_div <= pwm_tick_div + 1'd1;
+	end
 end
 
 assign FAN_PWM = pwm_reg;

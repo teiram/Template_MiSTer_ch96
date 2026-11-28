@@ -43,6 +43,15 @@ MISTER_DOWNSCALE_NN      | Ascal's downscale mode
 MISTER_DISABLE_ADAPTIVE  | Disables adaptive scan lines
 MISTER_FB_PALETTE        | Framebuffer palette
 
+## Chameleon96 fan PWM
+
+`sys_top.v` accepts HPS command `UIO_SET_FANPWM` (`0x47`) followed by one
+16-bit word: `[15:8]` is frequency in Hz and `[7:0]` is duty percent. The
+MiSTer.ini options `CH96_FAN_FREQ=50` and `CH96_FAN_DUTY=50` set it at core
+load. Supported steps are 10..100 Hz and 10..90% duty; values are rounded to
+the nearest step by the HPS. Cores using an older `template` gitlink ignore
+the command and keep their previous PWM behaviour.
+
 
 # Quartus version
 Cores must be developed in **Quartus v17.0.x**. It's recommended to have updates, so it will be **v17.0.2**. Newer versions won't give any benefits to FPGA used in MiSTer, however they will introduce incompatibilities in project settings and it will make harder to maintain the core and collaborate with others. **So please stick to good old 17.0.x version.** You may use either Lite or Standard license.
