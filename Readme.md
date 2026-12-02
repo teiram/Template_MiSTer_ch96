@@ -53,6 +53,12 @@ the nearest step by the HPS. Cores using an older `template` gitlink ignore
 the command and keep their previous PWM behaviour.
 
 
+## Chameleon96 PSRAM stack
+`sys/psram/` holds the shared controller for the two APS6404L PSRAMs on the add-on
+(`psram.sv`, `psram_cal3.sv`, `psram_dps.sv`, a chip model and a diagnostic overlay).
+It is opt-in: a core adds `template/sys/psram/psram.qip` to its `_ch96.qsf` and keeps
+its own bridge. See `sys/psram/README.md`.
+
 # Quartus version
 Cores must be developed in **Quartus v17.0.x**. It's recommended to have updates, so it will be **v17.0.2**. Newer versions won't give any benefits to FPGA used in MiSTer, however they will introduce incompatibilities in project settings and it will make harder to maintain the core and collaborate with others. **So please stick to good old 17.0.x version.** You may use either Lite or Standard license.
 

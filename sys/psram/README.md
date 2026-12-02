@@ -1,0 +1,66 @@
+# Chameleon96 PSRAM stack
+
+Shared controller for the two **APS6404L** QSPI PSRAMs (8 MiB each) on the
+Chameleon96 PSRAM add-on, for cores whose MiSTer original uses SDRAM. The core keeps
+its own **bridge** (host ports -> per-chip scheduling); everything chip-level lives
+here. Reference integration: `Amstrad_MiSTer_ch96` (`rtl/ram_bridge.sv`).
+
+| file | role |
+|---|---|
+| `psram.sv` | one controller per chip: init (QPI reset, SPI reset, Enter QPI), QPI write `02h`, read `EBh`, read capture on the phase-stepped `clk_cap`, `ready` handshake (`rd`/`we` edge-detected, level `ready`) |
+| `psram_cal3.sv` | calibration of both chips (or chip 1 only, `CHIPS=1`): write a pattern, sweep the capture phase, pick the centre of the common eye; owns both host ports while `busy` |
+| `psram_dps.sv` | one-step driver for the PLL dynamic phase shift ports (scanclk domain) |
+| `psram.qip` | the three files above, for Quartus |
+| `sim/aps6404l_model.sv` | behavioural chip model (SPI/QPI, reset, mode survives reload, pad delays, tSP/tHD monitors) |
+| `diag/hex_overlay.sv` | optional on-screen hex dump (8 rows x 64 bit) for board diagnostics |
+
+## Using it in a core
+
+1. `<core>_ch96.qsf`: `set_global_assignment -name QIP_FILE template/sys/psram/psram.qip`
+   (in the `_ch96.qsf`, not `files.qip`: the DE10 build must not see it). Delete any
+   `rtl/psram*.sv` copies: duplicate module names break the build. The folder is
+   opt-in on purpose; `pins_ch96.tcl` does not include it.
+2. Pads: `template/sys/emu_ports.vh` already gives the core `PSRAM_*` / `PSRAM2_*`
+   (`SCLK`, `CE_N`, `SIO_OUT[3:0]`, `SIO_OE[3:0]`, `SIO_IN[3:0]`). `SCLK` = `clk_ram`.
+3. PLL (Cyclone V `altera_pll` with dynamic phase shift): C0 the core clock, C1
+   `clk_ram` <= 144 MHz (ideally an integer multiple of C0), C2 `clk_cap` = C1 with a
+   ~0.15 T start phase, stepped by `psram_dps`. `S` (steps per half period) =
+   4 x Fvco / Fout (640/128 -> 20). `scanclk` = `CLK_50M`.
+4. Bridge (per core): calibration owns the controller ports while busy (mux
+   addr/wtbt/din/rd/we); `init = ~pll_locked`; retry init + calibration on a failed
+   sweep; export `cal_done`. Byte writes `wtbt=2'b00`, word reads `2'b11`.
+5. Top level: synchronise `cal_done` into the core clock and hold the core **reset**
+   and **`ioctl_wait`** until it is set; hold `ioctl_wait` while a loader write is
+   still outstanding if the bridge can back-pressure.
+6. `.sdc`: false path from the capture clock C2 (pad sampling is untimed: calibration
+   finds the eye); a synchronous bridge needs `set_multicycle_path -setup 2 / -hold 1`
+   C0 -> C1 for its level-held strobes. Constraints stay per core: clock names differ
+   between a shared core PLL (Amstrad) and a separate `psram_pll` (ZX, C64, ...).
+
+## Parameters that change behaviour (`psram.sv`)
+
+Defaults keep the original behaviour. Opt in per core and re-simulate.
+
+| parameter | default | effect |
+|---|---|---|
+| `LEAN` | 0 | 1: lean drain; 2: pick stage bypassed (Amstrad: byte read 26 -> 20 clk with its `FAST_PATH` bridge) |
+| `NEG_LAUNCH` | 0 | re-register CE#/SIO on the falling edge (experimental, loses calibration in sim) |
+| outputs `qvalid`/`qbyte` | - | early byte result, the cycle its last nibble is captured; leave unconnected if unused |
+
+`psram_cal3.sv`: `CHIPS` = 2 (both chips) or 1 (chip 1 only).
+
+## Rules learned on the board
+
+* Every client sharing the CPU's chip (tape, disk DMA, ...) must start its ops only
+  where no CPU read can arrive before they end, or prefetch, so it never delays a CPU
+  read past the point where the CPU samples it.
+* Any bridge maintenance that takes the chips (self-check, clear) must hold the core in
+  reset until it ends. OSD resets are short pulses.
+* The chip mode (SPI/QPI) survives a core reload; only a cold power-on runs the SPI
+  path. Test cold power-on loads, reloads, resets and every memory client.
+* Keep the core's non-memory RTL identical to the stock core (CPU WAIT gating,
+  timings): drift there looks like an emulation bug and no PSRAM test catches it.
+
+Changes here reach every migrated core at its next nightly build (the CI moves the
+`template` submodule): keep defaults backward compatible and run a core's PSRAM
+simulation (e.g. Amstrad `sim/tb_ram_bridge.sh`, `sim/tb_ram_bridge_init.sh`) before pushing.
