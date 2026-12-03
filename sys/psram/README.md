@@ -62,5 +62,17 @@ Defaults keep the original behaviour. Opt in per core and re-simulate.
   timings): drift there looks like an emulation bug and no PSRAM test catches it.
 
 Changes here reach every migrated core at its next nightly build (the CI moves the
-`template` submodule): keep defaults backward compatible and run a core's PSRAM
-simulation (e.g. Amstrad `sim/tb_ram_bridge.sh`, `sim/tb_ram_bridge_init.sh`) before pushing.
+`template` submodule). Keep defaults backward compatible, and before pushing run the PSRAM
+simulation of **every** migrated core against the changed files:
+
+| core | testbench |
+|---|---|
+| Amstrad | `sim/tb_ram_bridge.sh`, `sim/tb_ram_bridge_init.sh` |
+| TI-99/4A | `sim/tb_psram_bridge.sh` |
+| SVI-328 | `sim/tb_psram_sdram_svi.sh` |
+| ZX-Spectrum | `sim/tb_psram_sdram_zx.sh` |
+| Atari 800 | `sim/tb_psram_sdram.sh` |
+| C64 | `sim/tb_ram_bridge.sh`, `sim/tb_base_bram.sh`, `sim/tb_no_stall.sh` |
+
+To also check a reload (chips left in QPI mode by the previous core), set the model's
+`START_QPI = 1` with a `defparam` on each `aps6404l_model` instance.
