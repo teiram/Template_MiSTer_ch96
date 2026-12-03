@@ -158,9 +158,14 @@ module psram #(
     reg pwrup_ok = 1'b0;
     reg mid_ok = 1'b0;
     
-    always @(posedge clk) begin
-        pwrup_ok <= (waitc == PWRUP_CYCLES);
-        mid_ok   <= (waitc == MID_CYCLES);
+    always @(posedge clk or posedge reset) begin
+        if (reset) begin
+            pwrup_ok <= 1'b0;
+            mid_ok   <= 1'b0;
+        end else begin
+            pwrup_ok <= (waitc == PWRUP_CYCLES);
+            mid_ok   <= (waitc == MID_CYCLES);
+        end
     end
 
     reg [1:0] fop = SPI_BYTE;
@@ -343,6 +348,15 @@ module psram #(
     // ------------------------------------------------------- TX / engine core
     always @(posedge clk or posedge reset) begin
         if (reset) begin
+            // reset may assert while a frame or the init FSM is in progress
+            // (C64 drives it from its own reset, apart from init). Clear the
+            // whole engine so a PLL unlock/reconfiguration cannot leave stale
+            // state after reset is released.
+            st <= ST_PWRUP;
+            waitc <= 32'd0;
+            fop <= SPI_BYTE;
+            sel_q <= 3'd3;
+            dout <= 16'hFFFF;
             ce_q <= 1'b1;
             oe_q <= 4'h0;
             framer <= 1'b0;
