@@ -11,6 +11,8 @@ here. Reference integration: `Amstrad_MiSTer_ch96` (`rtl/ram_bridge.sv`).
 | `psram_cal3.sv` | calibration of both chips (or chip 1 only, `CHIPS=1`): write a pattern, sweep the capture phase, pick the centre of the common eye; owns both host ports while `busy` |
 | `psram_dps.sv` | one-step driver for the PLL dynamic phase shift ports (scanclk domain) |
 | `psram.qip` | the three files above, for Quartus |
+| `psram_place.tcl` | `psram_place` procedure: fixed placement of the pad-facing registers (read capture and CE#/SIO/OE drivers) |
+| `psram_place_check.tcl` | post-flow check of that placement (fails the compile if it did not apply) and read-capture skew report |
 | `sim/aps6404l_model.sv` | behavioural chip model (SPI/QPI, reset, mode survives reload, pad delays, tSP/tHD monitors) |
 | `diag/hex_overlay.sv` | optional on-screen hex dump (8 rows x 64 bit) for board diagnostics |
 
@@ -36,6 +38,40 @@ here. Reference integration: `Amstrad_MiSTer_ch96` (`rtl/ram_bridge.sv`).
    finds the eye); a synchronous bridge needs `set_multicycle_path -setup 2 / -hold 1`
    C0 -> C1 for its level-held strobes. Constraints stay per core: clock names differ
    between a shared core PLL (Amstrad) and a separate `psram_pll` (ZX, C64, ...).
+
+7. Placement: in a Tcl file the `_ch96.qsf` sources (e.g. `files_ch96.qip` with
+   `source files_ch96.qip`; a `.qsf` itself rejects calls to user procedures, and a
+   `QIP_FILE` include is not plain Tcl either),
+   ```
+   source template/sys/psram/psram_place.tcl
+   psram_place "<path of chip 1's psram instance>" "<path of chip 2's>"
+   ```
+   with full hierarchical names as Quartus prints them, e.g.
+   `sys_top:sys_top|emu:emu|psram:psram1` (one path for `CHIPS=1`, `-neg_launch` with
+   `NEG_LAUNCH=1`). See below.
+
+## Placement of the pad-facing registers
+
+The paths between the loan I/O pads and `psram.sv`'s registers are not timed (the loan
+I/O has no clocked timing model, and TimeQuest ignores `set_max_delay` from
+`loanio_in`), so without constraints the fitter places those registers anywhere and the
+read eye changes from build to build. On PSRAMTest, one fit put the capture flops 15+
+columns from the loan interface. The skew between SIO bits at the capture grew from 1.6
+to 3.5 ns (slow corner), the common eye shrank from 0x18 to 0x14 steps, and the top
+frequency fell from 192 to 176 MHz. Quartus Lite has no LogicLock, so `psram_place` uses
+fixed locations: both chips' 16 capture flops (`pp`/`pn`) in LAB `X29_Y68`, the
+CE#/SIO/OE drivers in the LABs around it.
+
+The post-flow check (`psram_place_check.tcl`, registered by `psram_place`) fails the
+compile if a pinned register is missing (wrong path, register renamed in `psram.sv`) or
+not where it was pinned, or if a `psram` instance is not pinned. It prints the
+read-capture skew per chip (`PSRAM_PLACE:` lines; ~1.2-1.3 ns per chip when pinned).
+Renaming `pp`, `pn`, `ce_q`, `sio_q` or `oe_q` in `psram.sv` needs the same change in
+`psram_place.tcl`. The locations come from one good fit: the read side is STA-checked,
+the output side cannot be measured (the loan outputs are not in the timing model).
+
+Cores using it: PSRAMTest. Moving a core to it: compare its eye and `C` on the board
+before and after, and re-check its slack.
 
 ## Parameters that change behaviour (`psram.sv`)
 
